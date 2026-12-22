@@ -32,6 +32,11 @@ _NOT_LISTED = "The person who sent this message is not on the app's list."
 _MEDIA_TAG = re.compile(r"MEDIA:\s*\S+", re.IGNORECASE)
 # Hermes sends the model's own text when the hook returns an empty one.
 _LINK_REMOVED = "A file link was taken out of this reply."
+# Hermes sends a reply's pictures together before its other files. With
+# this marker in the reply, it sends every file in the reply's order.
+_KEEP_ORDER = "[[as_document]]"
+# The suffixes Hermes sends as pictures.
+_PICTURE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
 
 
 @dataclass(frozen=True)
@@ -383,7 +388,9 @@ def deliver_turn_files(
     Hermes calls it once on each turn's final text and sends each file a
     ``MEDIA:`` line names. Every ``MEDIA:`` tag and output folder path in
     the model's text is removed first, so only lines that this session's
-    tool bodies queued can send a file.
+    tool bodies queued can send a file. When the lines send pictures and
+    other files together, a ``[[as_document]]`` line keeps Hermes sending
+    them in the order the tools returned them; Hermes removes it.
 
     Args:
         served: The app's output folders and turn store.
@@ -400,10 +407,30 @@ def deliver_turn_files(
         for spelling in {str(folder), str(folder.resolve())}:
             text = re.sub(re.escape(spelling) + r"\S*", "", text)
     lines = served.turns.take_reply_lines(session_id)
+    if _mixes_pictures(lines):
+        lines.append(_KEEP_ORDER)
     if text == response_text and not lines:
         return None
     parts = [text.strip(), *lines]
     return "\n".join(part for part in parts if part) or _LINK_REMOVED
+
+
+def _mixes_pictures(lines: list[str]) -> bool:
+    """Returns True when the lines send a picture and another kind of file.
+
+    Args:
+        lines: A turn's queued lines, from ``take_reply_lines``.
+
+    Returns:
+        True when one ``MEDIA:`` line names a picture and another names
+        any other file, such as a video.
+    """
+    kinds = {
+        Path(line.removeprefix("MEDIA:")).suffix.lower() in _PICTURE_SUFFIXES
+        for line in lines
+        if line.startswith("MEDIA:")
+    }
+    return len(kinds) == 2
 
 
 def digest_call_args(args: Mapping[str, object]) -> str:
