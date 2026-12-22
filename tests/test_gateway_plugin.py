@@ -702,6 +702,36 @@ class TestReturnedFiles:
 
         assert reply == "Here."
 
+    def test_mixed_files_keep_their_order(self, tmp_path):
+        """A reply with pictures and videos asks Hermes to keep its order.
+
+        Hermes sends a reply's pictures together before its videos, so a
+        post of a picture, a video and a picture would arrive out of
+        order. Pictures alone keep Hermes's one gallery message.
+        """
+        context = _register(tmp_path, _SAMPLE_APP, _FETCH_INSTALL)
+        # The hook is a partial of the served app, which holds the turns.
+        turns = context.hooks["transform_llm_output"].args[0].turns
+        _send(context, _FRIEND)
+        for name in ("1.jpg", "2.mp4", "3.jpg"):
+            turns.add_reply_line(_SESSION, f"MEDIA:/srv/out/req-1/{name}")
+
+        mixed = _finish_turn(context, "Post 1.")
+
+        _send(context, _FRIEND, turn_id="turn-2")
+        for name in ("1.jpg", "2.png"):
+            turns.add_reply_line(_SESSION, f"MEDIA:/srv/out/req-2/{name}")
+        pictures = _finish_turn(context, "Post 2.")
+
+        assert mixed.splitlines() == [
+            "Post 1.",
+            "MEDIA:/srv/out/req-1/1.jpg",
+            "MEDIA:/srv/out/req-1/2.mp4",
+            "MEDIA:/srv/out/req-1/3.jpg",
+            "[[as_document]]",
+        ]
+        assert "[[as_document]]" not in pictures
+
     def test_returned_file_reaches_only_its_turn(self, fetch_app, tmp_path):
         """Another session's reply and the next turn's reply get no file.
 
